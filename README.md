@@ -1,4 +1,6 @@
 # DotNetIsolator [EXPERIMENTAL]
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FBlueCurveCorp%2FDotNetIsolator.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FBlueCurveCorp%2FDotNetIsolator?ref=badge_shield)
+
 
 Lets your .NET code run other .NET code in an isolated environment easily.
 
@@ -265,3 +267,7 @@ In summary:
 This is completely unsupported. There are no promises that this will be developed any further. It is published only to help people explore what they could do with this sort of capability.
 
 You are free to [report issues](https://github.com/SteveSandersonMS/DotNetIsolator/issues) but please don't assume you'll get any response, much less a fix.
+
+
+## License
+[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FBlueCurveCorp%2FDotNetIsolator.svg?type=large)](https://app.fossa.com/projects/git%2Bgithub.com%2FBlueCurveCorp%2FDotNetIsolator?ref=badge_large)
