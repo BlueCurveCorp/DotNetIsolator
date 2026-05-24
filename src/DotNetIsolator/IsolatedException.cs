@@ -1,4 +1,4 @@
-﻿namespace DotNetIsolator;
+namespace DotNetIsolator;
 
 public class IsolatedException : Exception
 {

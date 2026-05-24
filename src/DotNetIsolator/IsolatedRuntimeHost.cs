@@ -1,40 +1,40 @@
-﻿using Wasmtime;
+using Wasmtime;
 
 namespace DotNetIsolator;
 
 public class IsolatedRuntimeHost : IDisposable
 {
-    private readonly static string _modulePath;
-    private readonly static string _wasmBclDir;
-    
-    private WasiConfiguration? _wasiConfiguration;
-    private List<AssemblyLoadCallback> _assemblyLoaders = new();
+    private static readonly string modulePath;
+    private static readonly string wasmBclDir;
+
+    private WasiConfiguration? wasiConfiguration;
+    private readonly List<AssemblyLoadCallback> _assemblyLoaders = [];
 
     static IsolatedRuntimeHost()
     {
         var hostBinariesDir = Path.Combine(
             AppContext.BaseDirectory,
             "IsolatedRuntimeHost");
-        _modulePath = Path.Combine(hostBinariesDir, "DotNetIsolator.WasmApp.wasm");
-        _wasmBclDir = Path.Combine(hostBinariesDir, "WasmAssemblies");
+        modulePath = Path.Combine(hostBinariesDir, "DotNetIsolator.WasmApp.wasm");
+        wasmBclDir = Path.Combine(hostBinariesDir, "WasmAssemblies");
     }
 
     public IsolatedRuntimeHost()
     {
-        Engine = new Engine();
-        Linker = new Linker(Engine);
-        Module = Module.FromFile(Engine, _modulePath);
+        this.Engine = new Engine();
+        this.Linker = new Linker(this.Engine);
+        this.Module = Module.FromFile(this.Engine, modulePath);
 
-        Linker.DefineWasi();
-        AddIsolatedImports();
-        _assemblyLoaders.Add(LoadAssemblyFromWasmBcl);
+        this.Linker.DefineWasi();
+        this.AddIsolatedImports();
+        this._assemblyLoaders.Add(LoadAssemblyFromWasmBcl);
     }
 
     internal Engine Engine { get; }
     internal Linker Linker { get; }
     internal Module Module { get; }
     internal WasiConfiguration WasiConfigurationOrDefault
-        => _wasiConfiguration ?? new WasiConfiguration().WithInheritedStandardOutput();
+        => this.wasiConfiguration ?? new WasiConfiguration().WithInheritedStandardOutput();
 
     public IsolatedRuntimeHost WithWasiConfiguration(WasiConfiguration configuration)
     {
@@ -43,12 +43,12 @@ public class IsolatedRuntimeHost : IDisposable
             throw new ArgumentNullException(nameof(configuration));
         }
 
-        if (_wasiConfiguration is not null)
+        if (this.wasiConfiguration is not null)
         {
-            throw new InvalidOperationException($"{WithWasiConfiguration} can only be called once.");
+            throw new InvalidOperationException($"{this.WithWasiConfiguration} can only be called once.");
         }
 
-        _wasiConfiguration = configuration;
+        this.wasiConfiguration = configuration;
         return this;
     }
 
@@ -59,19 +59,19 @@ public class IsolatedRuntimeHost : IDisposable
             throw new ArgumentNullException(nameof(callback));
         }
 
-        _assemblyLoaders.Add(callback);
+        this._assemblyLoaders.Add(callback);
         return this;
     }
 
     public IsolatedRuntimeHost WithBinDirectoryAssemblyLoader()
     {
         var binDir = Path.GetDirectoryName(typeof(IsolatedRuntimeHost).Assembly.Location)!;
-        return WithDirectoryAssemblyLoader(binDir);
+        return this.WithDirectoryAssemblyLoader(binDir);
     }
 
     public IsolatedRuntimeHost WithDirectoryAssemblyLoader(string directoryPath)
     {
-        return WithAssemblyLoader(assemblyName =>
+        return this.WithAssemblyLoader(assemblyName =>
         {
             var path = Path.Combine(directoryPath, $"{assemblyName}.dll");
             return File.Exists(path) ? File.ReadAllBytes(path) : null;
@@ -80,21 +80,21 @@ public class IsolatedRuntimeHost : IDisposable
 
     public void Dispose()
     {
-        Module.Dispose();
-        Linker.Dispose();
-        Engine.Dispose();
+        this.Module.Dispose();
+        this.Linker.Dispose();
+        this.Engine.Dispose();
     }
 
     private static byte[]? LoadAssemblyFromWasmBcl(string assemblyName)
     {
-        var path = Path.Combine(_wasmBclDir, $"{assemblyName}.dll");
+        var path = Path.Combine(wasmBclDir, $"{assemblyName}.dll");
         return File.Exists(path) ? File.ReadAllBytes(path) : null;
     }
 
     private void AddIsolatedImports()
     {
-        Linker.DefineFunction("dotnetisolator", "request_assembly", (CallerFunc<int, int, int, int, int>)HandleRequestAssembly);
-        Linker.DefineFunction("dotnetisolator", "call_host", (CallerFunc<int, int, int, int, int>)HandleCallHost);
+        this.Linker.DefineFunction("dotnetisolator", "request_assembly", (CallerFunc<int, int, int, int, int>)this.HandleRequestAssembly);
+        this.Linker.DefineFunction("dotnetisolator", "call_host", (CallerFunc<int, int, int, int, int>)this.HandleCallHost);
     }
 
     private int HandleRequestAssembly(Caller caller, int assemblyNamePtr, int assemblyNameLen, int suppliedBytesPtr, int suppliedBytesLen)
@@ -102,7 +102,7 @@ public class IsolatedRuntimeHost : IDisposable
         var memory = caller.GetMemory("memory") ?? throw new InvalidOperationException("Caller lacks required export 'memory'");
         var assemblyName = memory.ReadString(assemblyNamePtr, assemblyNameLen);
 
-        foreach (var loader in _assemblyLoaders)
+        foreach (var loader in this._assemblyLoaders)
         {
             var assemblyBytes = loader(assemblyName);
             if (assemblyBytes is not null)

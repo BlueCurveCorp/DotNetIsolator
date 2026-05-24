@@ -1,6 +1,6 @@
-﻿using Xunit;
+using Xunit;
 
-namespace DotNetIsolator;
+namespace DotNetIsolator.Test;
 
 public class StartupTest
 {
@@ -8,7 +8,7 @@ public class StartupTest
     public void CanStartWithDefaultConfig()
     {
         using var host = new IsolatedRuntimeHost();
-        new IsolatedRuntime(host);
+        _ = new IsolatedRuntime(host);
     }
 
     [Fact]

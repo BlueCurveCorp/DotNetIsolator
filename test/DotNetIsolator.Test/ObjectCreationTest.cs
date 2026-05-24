@@ -1,7 +1,6 @@
-﻿using DotNetIsolator.Test;
 using Xunit;
 
-namespace DotNetIsolator;
+namespace DotNetIsolator.Test;
 
 public class ObjectCreationTest
 {
@@ -75,7 +74,7 @@ public class ObjectCreationTest
     {
         public string? Value { get; set; }
 
-        public string? GetValue() => Value;
+        public string? GetValue() => this.Value;
     }
 
     private class TypeThatThrowsDuringDeserialize

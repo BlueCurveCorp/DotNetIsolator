@@ -1,35 +1,37 @@
-﻿using DotNetIsolator.Internal;
-using MessagePack;
-using MessagePack.Resolvers;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
+
+using DotNetIsolator.Internal;
+
+using MessagePack;
+using MessagePack.Resolvers;
+
 using Wasmtime;
 
 namespace DotNetIsolator;
 
 public class IsolatedRuntime : IDisposable
 {
-    static readonly MessagePackSerializerOptions CallFromGuestResolverOptions =
+    private static readonly MessagePackSerializerOptions CallFromGuestResolverOptions =
         MessagePackSerializerOptions.Standard.WithResolver(
             CompositeResolver.Create(
                 GeneratedResolver.Instance,
                 ContractlessStandardResolverAllowPrivate.Instance));
 
-    private readonly Store _store;
-    private readonly Instance _instance;
-    private readonly Memory _memory;
-    private readonly Func<int, int> _malloc;
-    private readonly Action<int> _free;
-    private readonly Func<int, int, int, int, int> _instantiateDotNetClass;
-    private readonly Func<int, int, int, int, int, int, int> _lookupDotNetMethod;
-    private readonly Func<int, int, int> _deserializeAsDotNetObject;
-    private readonly Action<int> _invokeDotNetMethod;
-    private readonly Action<int> _releaseObject;
-    private readonly ConcurrentDictionary<(string AssemblyName, string? Namespace, string TypeName, string MethodName, int NumArgs), IsolatedMethod> _methodLookupCache = new();
-    private readonly ShadowStack _shadowStack;
-    private readonly Dictionary<string, Delegate> _registeredCallbacks = new();
-    private bool _isDisposed;
+    private readonly Store store;
+    private readonly Instance instance;
+    private readonly Memory memory;
+    private readonly Func<int, int> malloc;
+    private readonly Action<int> free;
+    private readonly Func<int, int, int, int, int> instantiateDotNetClass;
+    private readonly Func<int, int, int, int, int, int, int> lookupDotNetMethod;
+    private readonly Func<int, int, int> deserializeAsDotNetObject;
+    private readonly Action<int> invokeDotNetMethod;
+    private readonly Action<int> releaseObject;
+    private readonly ConcurrentDictionary<(string AssemblyName, string? Namespace, string TypeName, string MethodName, int NumArgs), IsolatedMethod> methodLookupCache = new();
+    private readonly Dictionary<string, Delegate> registeredCallbacks = [];
+    private bool isDisposed;
 
     public IsolatedRuntime(IsolatedRuntimeHost host)
     {
@@ -37,25 +39,25 @@ public class IsolatedRuntime : IDisposable
         store.SetWasiConfiguration(host.WasiConfigurationOrDefault);
         store.SetData(this);
 
-        _store = store;
-        _instance = host.Linker.Instantiate(store, host.Module);
-        _memory = _instance.GetMemory("memory") ?? throw new InvalidOperationException("Couldn't find memory 'memory'");
-        _malloc = _instance.GetFunction<int, int>("malloc")
+        this.store = store;
+        this.instance = host.Linker.Instantiate(store, host.Module);
+        this.memory = this.instance.GetMemory("memory") ?? throw new InvalidOperationException("Couldn't find memory 'memory'");
+        this.malloc = this.instance.GetFunction<int, int>("malloc")
             ?? throw new InvalidOperationException("Missing required export 'malloc'");
-        _free = _instance.GetAction<int>("free")
+        this.free = this.instance.GetAction<int>("free")
             ?? throw new InvalidOperationException("Missing required export 'free'");
-        _instantiateDotNetClass = _instance.GetFunction<int, int, int, int, int>("dotnetisolator_instantiate_class")
+        this.instantiateDotNetClass = this.instance.GetFunction<int, int, int, int, int>("dotnetisolator_instantiate_class")
             ?? throw new InvalidOperationException("Missing required export 'dotnetisolator_instantiate_class'");
-        _lookupDotNetMethod = _instance.GetFunction<int, int, int, int, int, int, int>("dotnetisolator_lookup_method")
+        this.lookupDotNetMethod = this.instance.GetFunction<int, int, int, int, int, int, int>("dotnetisolator_lookup_method")
             ?? throw new InvalidOperationException("Missing required export 'dotnetisolator_lookup_method'");
-        _deserializeAsDotNetObject = _instance.GetFunction<int, int, int>("dotnetisolator_deserialize_object")
+        this.deserializeAsDotNetObject = this.instance.GetFunction<int, int, int>("dotnetisolator_deserialize_object")
             ?? throw new InvalidOperationException("Missing required export 'dotnetisolator_deserialize_object'");
-        _invokeDotNetMethod = _instance.GetAction<int>("dotnetisolator_invoke_method")
+        this.invokeDotNetMethod = this.instance.GetAction<int>("dotnetisolator_invoke_method")
             ?? throw new InvalidOperationException("Missing required export 'dotnetisolator_invoke_method'");
-        _releaseObject = _instance.GetAction<int>("dotnetisolator_release_object")
+        this.releaseObject = this.instance.GetAction<int>("dotnetisolator_release_object")
             ?? throw new InvalidOperationException("Missing required export 'dotnetisolator_release_object'");
 
-        _shadowStack = new ShadowStack(_memory, _malloc, _free);
+        this.ShadowStack = new ShadowStack(this.memory, this.malloc, this.free);
 
         // _start is already called in preinitialization, so we can skip it now
         // var startExport = _instance.GetAction("_start") ?? throw new InvalidOperationException("Couldn't find export '_start'");
@@ -73,24 +75,24 @@ public class IsolatedRuntime : IDisposable
         return runtime;
     }
 
-    internal ShadowStack ShadowStack => _shadowStack;
+    internal ShadowStack ShadowStack { get; }
 
     public IsolatedObject CreateObject(string assemblyName, string? @namespace, string className)
-        => CreateObject(assemblyName, @namespace, declaringTypeName: null, className);
+        => this.CreateObject(assemblyName, @namespace, declaringTypeName: null, className);
 
     public IsolatedObject CreateObject(string assemblyName, string? @namespace, string? declaringTypeName, string className)
     {
-        var errorMessageParam = _shadowStack.Push<int>();
+        var errorMessageParam = this.ShadowStack.Push<int>();
         try
         {
             // All these CopyValue strings are freed inside the C code
             var monoClassName = declaringTypeName is null ? className : $"{declaringTypeName}/{className}";
-            var gcHandle = _instantiateDotNetClass(CopyValue(assemblyName), CopyValue(@namespace), CopyValue(monoClassName), errorMessageParam.Address);
+            var gcHandle = this.instantiateDotNetClass(this.CopyValue(assemblyName), this.CopyValue(@namespace), this.CopyValue(monoClassName), errorMessageParam.Address);
 
             if (errorMessageParam.Value != 0)
             {
-                var errorString = _memory.ReadNullTerminatedString(errorMessageParam.Value);
-                _free(errorMessageParam.Value);
+                var errorString = this.memory.ReadNullTerminatedString(errorMessageParam.Value);
+                this.free(errorMessageParam.Value);
                 throw new IsolatedException(errorString);
             }
 
@@ -103,20 +105,20 @@ public class IsolatedRuntime : IDisposable
     }
 
     public IsolatedObject CreateObject<T>()
-        => CreateObject(typeof(T).Assembly.GetName().Name!, typeof(T).Namespace, typeof(T).DeclaringType?.Name, typeof(T).Name);
+        => this.CreateObject(typeof(T).Assembly.GetName().Name!, typeof(T).Namespace, typeof(T).DeclaringType?.Name, typeof(T).Name);
 
     public IsolatedObject CopyObject<T>(T value)
     {
         var serializedBytes = MessagePackSerializer.Typeless.Serialize(value);
-        var serializedBytesAddress = CopyValueLengthPrefixed(serializedBytes);
-        var errorMessageBuf = _shadowStack.Push<int>();
+        var serializedBytesAddress = this.CopyValueLengthPrefixed(serializedBytes);
+        var errorMessageBuf = this.ShadowStack.Push<int>();
         try
         {
-            var gcHandle = _deserializeAsDotNetObject(serializedBytesAddress, errorMessageBuf.Address);
+            var gcHandle = this.deserializeAsDotNetObject(serializedBytesAddress, errorMessageBuf.Address);
 
             if (errorMessageBuf.Value != 0)
             {
-                var errorMessage = ReadDotNetString(errorMessageBuf.Value);
+                var errorMessage = this.ReadDotNetString(errorMessageBuf.Value);
                 throw new IsolatedException(errorMessage);
             }
 
@@ -125,7 +127,7 @@ public class IsolatedRuntime : IDisposable
         finally
         {
             errorMessageBuf.Pop();
-            Free(serializedBytesAddress);
+            this.Free(serializedBytesAddress);
         }
     }
 
@@ -137,24 +139,24 @@ public class IsolatedRuntime : IDisposable
         }
 
         var valueUtf8Length = Encoding.UTF8.GetByteCount(value);
-        var resultPtr = _malloc(valueUtf8Length + 1);
+        var resultPtr = this.malloc(valueUtf8Length + 1);
         if (resultPtr == 0)
         {
             throw new InvalidOperationException($"malloc failed when trying to allocate {valueUtf8Length} bytes");
         }
 
-        var destinationSpan = _memory.GetSpan(resultPtr, valueUtf8Length);
-        Encoding.UTF8.GetBytes(value, destinationSpan);
-        _memory.WriteByte(resultPtr + valueUtf8Length, 0); // Null-terminated string
+        var destinationSpan = this.memory.GetSpan(resultPtr, valueUtf8Length);
+        _ = Encoding.UTF8.GetBytes(value, destinationSpan);
+        this.memory.WriteByte(resultPtr + valueUtf8Length, 0); // Null-terminated string
         return resultPtr;
     }
 
-    internal int CopyValue<T>(ReadOnlySpan<T> value, bool addLengthPrefix) where T: unmanaged
+    internal int CopyValue<T>(ReadOnlySpan<T> value, bool addLengthPrefix) where T : unmanaged
     {
         var lengthPrefixSize = addLengthPrefix ? 4 : 0;
         var valueAsBytes = MemoryMarshal.AsBytes(value);
         var length = valueAsBytes.Length;
-        var resultPtr = _malloc(length + lengthPrefixSize);
+        var resultPtr = this.malloc(length + lengthPrefixSize);
         if (resultPtr == 0)
         {
             throw new InvalidOperationException($"malloc failed when trying to allocate {length + 4} bytes");
@@ -162,47 +164,47 @@ public class IsolatedRuntime : IDisposable
 
         if (addLengthPrefix)
         {
-            _memory.WriteInt32(resultPtr, length);
+            this.memory.WriteInt32(resultPtr, length);
         }
 
-        var destinationSpan = _memory.GetSpan(resultPtr + lengthPrefixSize, length);
+        var destinationSpan = this.memory.GetSpan(resultPtr + lengthPrefixSize, length);
         valueAsBytes.CopyTo(destinationSpan);
         return resultPtr;
     }
 
     internal int CopyValueLengthPrefixed(ReadOnlySpan<byte> value)
-        => CopyValue(value, addLengthPrefix: true);
+        => this.CopyValue(value, addLengthPrefix: true);
 
     public IsolatedMethod GetMethod(Type type, string methodName)
-        => GetMethod(type.Assembly.GetName().Name!, type.Namespace, type.DeclaringType?.Name, type.Name, methodName);
+        => this.GetMethod(type.Assembly.GetName().Name!, type.Namespace, type.DeclaringType?.Name, type.Name, methodName);
 
     public IsolatedMethod GetMethod(Type type, string methodName, int numArgs)
-        => GetMethod(type.Assembly.GetName().Name!, type.Namespace, type.DeclaringType?.Name, type.Name, methodName, numArgs);
+        => this.GetMethod(type.Assembly.GetName().Name!, type.Namespace, type.DeclaringType?.Name, type.Name, methodName, numArgs);
 
     public IsolatedMethod GetMethod(string assemblyName, string? @namespace, string? declaringTypeName, string typeName, string methodName, int numArgs = -1)
     {
         // Consider a multilevel cache keyed first by type so that successive "GetMethod" calls on the same type
         // don't have to hash so many strings. Also handle lookup failures in a better way.
-        return _methodLookupCache.GetOrAdd((assemblyName, @namespace, typeName, methodName, numArgs), info =>
+        return this.methodLookupCache.GetOrAdd((assemblyName, @namespace, typeName, methodName, numArgs), info =>
         {
             // All these CopyValue strings are freed inside the C code
             var monoClassName = declaringTypeName is null ? typeName : $"{declaringTypeName}/{typeName}";
-            
-            var errorMessageParam = _shadowStack.Push<int>();
+
+            var errorMessageParam = this.ShadowStack.Push<int>();
             try
             {
-                var methodPtr = _lookupDotNetMethod(
-                    CopyValue(info.AssemblyName),
-                    CopyValue(info.Namespace),
-                    CopyValue(monoClassName),
-                    CopyValue(info.MethodName),
+                var methodPtr = this.lookupDotNetMethod(
+                    this.CopyValue(info.AssemblyName),
+                    this.CopyValue(info.Namespace),
+                    this.CopyValue(monoClassName),
+                    this.CopyValue(info.MethodName),
                     info.NumArgs,
                     errorMessageParam.Address);
 
                 if (errorMessageParam.Value != 0)
                 {
-                    var errorString = _memory.ReadNullTerminatedString(errorMessageParam.Value);
-                    _free(errorMessageParam.Value);
+                    var errorString = this.memory.ReadNullTerminatedString(errorMessageParam.Value);
+                    this.free(errorMessageParam.Value);
                     throw new IsolatedException(errorString);
                 }
 
@@ -220,23 +222,23 @@ public class IsolatedRuntime : IDisposable
     {
         // Prepare an Invocation struct within guest memory
         var len = Marshal.SizeOf<Invocation>();
-        var wasmPtr = _malloc(len); // Freed below
+        var wasmPtr = this.malloc(len); // Freed below
         try
         {
-            var invocationStruct = _memory.GetSpan(wasmPtr, len);
+            var invocationStruct = this.memory.GetSpan(wasmPtr, len);
             ref var invocation = ref MemoryMarshal.AsRef<Invocation>(invocationStruct);
             invocation = new()
             {
                 TargetGCHandle = instance is IsolatedObject o ? o.GuestGCHandle : 0,
                 MethodPtr = monoMethodPtr,
-                ArgsLengthPrefixedBuffers = CopyValue(argAddresses, addLengthPrefix: false), // Freed in C code
+                ArgsLengthPrefixedBuffers = this.CopyValue(argAddresses, addLengthPrefix: false), // Freed in C code
                 ArgsLengthPrefixedBuffersLength = argAddresses.Length,
             };
 
-            _invokeDotNetMethod(wasmPtr);
+            this.invokeDotNetMethod(wasmPtr);
             if (invocation.ResultException != 0)
             {
-                var exceptionString = ReadDotNetString(invocation.ResultException);
+                var exceptionString = this.ReadDotNetString(invocation.ResultException);
                 throw new IsolatedException(exceptionString);
             }
 
@@ -246,7 +248,7 @@ public class IsolatedRuntime : IDisposable
             }
             else
             {
-                var resultBytes = _memory
+                var resultBytes = this.memory
                     .GetSpan(invocation.ResultSerialized, invocation.ResultSerializedLength)
                     .ToArray();
 
@@ -255,13 +257,13 @@ public class IsolatedRuntime : IDisposable
                 // defined by the type graph of TRes.
                 var result = MessagePackSerializer.Deserialize<TRes>(resultBytes, ContractlessStandardResolverAllowPrivate.Options)!;
 
-                ReleaseGCHandle(invocation.ResultSerializedGCHandle);
+                this.ReleaseGCHandle(invocation.ResultSerializedGCHandle);
                 return result;
             }
         }
         finally
         {
-            _free(wasmPtr);
+            this.free(wasmPtr);
         }
     }
 
@@ -275,40 +277,40 @@ public class IsolatedRuntime : IDisposable
         // The source data is already a .NET string (length-prefixed UTF-16), but we want a string in
         // the host heap so we need to copy the bytes. The following is pretty direct but there might
         // be some marshalling method that does this even more succinctly.
-        var stringLength = _memory.ReadInt32(ptr + 8); // MonoString has an 8-byte header for the object type
-        var stringUtf16Bytes = _memory.GetSpan<byte>(ptr + 12, stringLength * 2);
+        var stringLength = this.memory.ReadInt32(ptr + 8); // MonoString has an 8-byte header for the object type
+        var stringUtf16Bytes = this.memory.GetSpan<byte>(ptr + 12, stringLength * 2);
         var stringChars = MemoryMarshal.Cast<byte, char>(stringUtf16Bytes);
         return new string(stringChars);
     }
 
     internal void ReleaseGCHandle(int guestGCHandle)
     {
-        if (!_isDisposed)
+        if (!this.isDisposed)
         {
-            _releaseObject(guestGCHandle);
+            this.releaseObject(guestGCHandle);
         }
     }
 
     public void Dispose()
     {
-        _isDisposed = true;
-        _shadowStack.Dispose();
-        _store.Dispose();
+        this.isDisposed = true;
+        this.ShadowStack.Dispose();
+        this.store.Dispose();
     }
 
     internal void Free(int malloced_ptr)
     {
-        _free(malloced_ptr);
+        this.free(malloced_ptr);
     }
 
     public void Invoke(Action value)
     {
         // TODO: Find a way of not serializing value.Target if it doesn't contain any fields we care about serializing
         // This makes invoking static lambdas vastly faster. It's not clear to me why the target is nonnull in these cases anyway.
-        var targetInGuest = value.Target is null ? null : CopyObject(value.Target);
+        var targetInGuest = value.Target is null ? null : this.CopyObject(value.Target);
         try
         {
-            LookupDelegateMethod(value).InvokeVoid(targetInGuest);
+            this.LookupDelegateMethod(value).InvokeVoid(targetInGuest);
         }
         finally
         {
@@ -320,10 +322,10 @@ public class IsolatedRuntime : IDisposable
     {
         // TODO: Find a way of not serializing value.Target if it doesn't contain any fields we care about serializing
         // This makes invoking static lambdas vastly faster. It's not clear to me why the target is nonnull in these cases anyway.
-        var targetInGuest = value.Target is null ? null : CopyObject(value.Target);
+        var targetInGuest = value.Target is null ? null : this.CopyObject(value.Target);
         try
         {
-            return LookupDelegateMethod(value).Invoke<TRes>(targetInGuest);
+            return this.LookupDelegateMethod(value).Invoke<TRes>(targetInGuest);
         }
         finally
         {
@@ -332,13 +334,13 @@ public class IsolatedRuntime : IDisposable
     }
 
     public void RegisterCallback(string name, Delegate callback)
-        => _registeredCallbacks.Add(name, callback);
+        => this.registeredCallbacks.Add(name, callback);
 
     private IsolatedMethod LookupDelegateMethod(MulticastDelegate @delegate)
     {
         var method = @delegate.Method;
         var methodType = method.DeclaringType!;
-        var wasmMethod = GetMethod(methodType.Assembly.GetName().Name!, methodType.Namespace, methodType.DeclaringType?.Name, methodType.Name, method.Name, -1);
+        var wasmMethod = this.GetMethod(methodType.Assembly.GetName().Name!, methodType.Namespace, methodType.DeclaringType?.Name, methodType.Name, method.Name, -1);
         return wasmMethod;
     }
 
@@ -347,15 +349,15 @@ public class IsolatedRuntime : IDisposable
         try
         {
             var invocationInfo = MessagePackSerializer.Deserialize<GuestToHostCall>(
-                _memory.GetSpan<byte>(invocationPtr, invocationLength).ToArray(),
+                this.memory.GetSpan<byte>(invocationPtr, invocationLength).ToArray(),
                 CallFromGuestResolverOptions);
 
-            if (!_registeredCallbacks.TryGetValue(invocationInfo.CallbackName, out var callback))
+            if (!this.registeredCallbacks.TryGetValue(invocationInfo.CallbackName, out var callback))
             {
                 var errorString = Encoding.UTF8.GetBytes($"There is no registered callback with name '{invocationInfo.CallbackName}'");
-                var errorStringPtr = CopyValue<byte>(errorString, false);
-                _memory.WriteInt32(resultPtrPtr, errorStringPtr);
-                _memory.WriteInt32(resultLengthPtr, errorString.Length);
+                var errorStringPtr = this.CopyValue(errorString, false);
+                this.memory.WriteInt32(resultPtrPtr, errorStringPtr);
+                this.memory.WriteInt32(resultLengthPtr, errorString.Length);
                 return 0;
             }
 
@@ -387,9 +389,9 @@ public class IsolatedRuntime : IDisposable
                         result,
                         ContractlessStandardResolverAllowPrivate.Options);
 
-            var resultPtr = resultBytes is null ? 0 : CopyValue<byte>(resultBytes, false);
-            _memory.WriteInt32(resultPtrPtr, resultPtr);
-            _memory.WriteInt32(resultLengthPtr, resultBytes is null ? 0 : resultBytes.Length);
+            var resultPtr = resultBytes is null ? 0 : this.CopyValue(resultBytes, false);
+            this.memory.WriteInt32(resultPtrPtr, resultPtr);
+            this.memory.WriteInt32(resultLengthPtr, resultBytes is null ? 0 : resultBytes.Length);
             return 1; // Success
         }
         catch (Exception ex)
@@ -400,15 +402,15 @@ public class IsolatedRuntime : IDisposable
             // in .NET (whereas it does in ASP.NET Core).
             Console.Error.WriteLine(ex.ToString());
             var resultBytes = Encoding.UTF8.GetBytes("The call failed. See host console logs for details.");
-            var resultPtr = CopyValue<byte>(resultBytes, false);
-            _memory.WriteInt32(resultPtrPtr, resultPtr);
-            _memory.WriteInt32(resultLengthPtr, resultBytes.Length);
+            var resultPtr = this.CopyValue(resultBytes, false);
+            this.memory.WriteInt32(resultPtrPtr, resultPtr);
+            this.memory.WriteInt32(resultLengthPtr, resultBytes.Length);
             return 0; // Failure
         }
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Invocation
+    private struct Invocation
     {
         public int TargetGCHandle;
         public int MethodPtr;

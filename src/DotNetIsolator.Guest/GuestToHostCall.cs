@@ -1,10 +1,13 @@
-﻿using MessagePack;
+using System.Diagnostics.CodeAnalysis;
+
+using MessagePack;
 
 namespace DotNetIsolator.Internal;
 
 #pragma warning disable CS0649
 
 [MessagePackObject]
+[SuppressMessage("Design", "CA1051:Do not declare visible instance fields", Justification = "Contract")]
 public struct GuestToHostCall
 {
     [Key(0)] public string CallbackName;

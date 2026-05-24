@@ -1,4 +1,4 @@
-﻿namespace DotNetIsolator.Test;
+namespace DotNetIsolator.Test;
 
 public static class SharedHost
 {

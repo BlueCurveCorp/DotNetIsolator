@@ -1,8 +1,8 @@
-﻿using DotNetIsolator.Test;
 using System.Runtime.InteropServices;
+
 using Xunit;
 
-namespace DotNetIsolator;
+namespace DotNetIsolator.Test;
 
 public class LambdaInvocationTest : IDisposable
 {
@@ -10,26 +10,26 @@ public class LambdaInvocationTest : IDisposable
 
     public LambdaInvocationTest()
     {
-        _runtime = new IsolatedRuntime(SharedHost.Instance);
+        this._runtime = new IsolatedRuntime(SharedHost.Instance);
     }
 
     [Fact]
     public void CanInvokeLambda_Static_Void()
     {
-        _runtime.Invoke(static () => { });
+        this._runtime.Invoke(static () => { });
     }
 
     [Fact]
     public void CanInvokeLambda_Static_IntReturning()
     {
-        Assert.Equal(123, _runtime.Invoke(static () => 123));
+        Assert.Equal(123, this._runtime.Invoke(static () => 123));
     }
 
     [Fact]
     public void CanInvokeLambda_Capturing()
     {
         var capturedValue = 123;
-        Assert.Equal(123, _runtime.Invoke(() => capturedValue));
+        Assert.Equal(123, this._runtime.Invoke(() => capturedValue));
     }
 
     [Fact]
@@ -37,16 +37,16 @@ public class LambdaInvocationTest : IDisposable
     {
         var intVal = 123;
         var boolVal = true;
-        var complexVal = new Person { Name = "SomeName", Hobbies = new List<string> { "H1", "H2" } };
+        var complexVal = new Person { Name = "SomeName", Hobbies = ["H1", "H2"] };
         var expectedResult = $"[intVal={intVal}][boolVal={boolVal}][complexVal={complexVal}][arch=Wasm]";
 
         Assert.Equal(expectedResult,
-            _runtime.Invoke(() => $"[intVal={intVal}][boolVal={boolVal}][complexVal={complexVal}][arch={RuntimeInformation.OSArchitecture}]"));
+            this._runtime.Invoke(() => $"[intVal={intVal}][boolVal={boolVal}][complexVal={complexVal}][arch={RuntimeInformation.OSArchitecture}]"));
     }
 
     public void Dispose()
     {
-        _runtime.Dispose();
+        this._runtime.Dispose();
     }
 
     private class Person
@@ -56,7 +56,7 @@ public class LambdaInvocationTest : IDisposable
 
         public override string ToString()
         {
-            return $"{Name} with hobbies {string.Join(",", Hobbies ?? Enumerable.Empty<string>())}";
+            return $"{this.Name} with hobbies {string.Join(",", this.Hobbies ?? Enumerable.Empty<string>())}";
         }
     }
 }

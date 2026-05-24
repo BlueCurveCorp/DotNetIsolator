@@ -1,4 +1,4 @@
-﻿namespace ConsoleSample.GuestCode;
+namespace ConsoleSample.GuestCode;
 
 public class MyClass
 {

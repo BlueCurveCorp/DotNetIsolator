@@ -1,14 +1,15 @@
-﻿using DotNetIsolator.Guest;
-using MessagePack.Resolvers;
-using MessagePack;
 using System.Text;
+
 using DotNetIsolator.Internal;
 
-namespace DotNetIsolator;
+using MessagePack;
+using MessagePack.Resolvers;
+
+namespace DotNetIsolator.Guest;
 
 public static class DotNetIsolatorHost
 {
-    static readonly MessagePackSerializerOptions CallFromGuestResolverOptions =
+    private static readonly MessagePackSerializerOptions CallFromGuestResolverOptions =
         MessagePackSerializerOptions.Standard.WithResolver(
             CompositeResolver.Create(
                 GeneratedResolver.Instance,

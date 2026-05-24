@@ -1,6 +1,7 @@
-﻿using DotNetIsolator;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+
+using DotNetIsolator;
 
 internal class Program
 {
@@ -8,7 +9,7 @@ internal class Program
     {
         using var host = new IsolatedRuntimeHost().WithBinDirectoryAssemblyLoader();
 
-        int numCalls = 10;
+        var numCalls = 10;
         var sw = new Stopwatch();
         sw.Start();
         for (var i = 0; i < numCalls; i++)
@@ -21,6 +22,6 @@ internal class Program
             });
         }
         sw.Stop();
-        Console.WriteLine($"Done in {sw.ElapsedMilliseconds:F0}ms ({(double)sw.ElapsedMilliseconds/numCalls:F4} ms/call)");
+        Console.WriteLine($"Done in {sw.ElapsedMilliseconds:F0}ms ({(double)sw.ElapsedMilliseconds / numCalls:F4} ms/call)");
     }
 }
