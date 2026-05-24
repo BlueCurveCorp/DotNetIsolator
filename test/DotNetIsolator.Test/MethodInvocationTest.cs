@@ -68,6 +68,21 @@ public class MethodInvocationTest : IDisposable
             .Invoke<int, bool, string, string>(nameof(TestClass.SimpleParamsMethod), 123, true, "Hello"));
 
     [Fact]
+    public void CanInvokeWithFourParameters()
+        => Assert.Equal(10, this._runtime.CreateObject<TestClass>()
+            .Invoke<int, int, int, int, int>(nameof(TestClass.FourParamMethod), 1, 2, 3, 4));
+
+    [Fact]
+    public void CanInvokeWithFiveParameters()
+        => Assert.Equal(15, this._runtime.CreateObject<TestClass>()
+            .Invoke<int, int, int, int, int, int>(nameof(TestClass.FiveParamMethod), 1, 2, 3, 4, 5));
+
+    [Fact]
+    public void CanGetMethodWithExplicitArgCount()
+        => Assert.Equal(0, this._runtime.GetMethod(typeof(TestClass), nameof(TestClass.IntMethod), 0)
+            .Invoke<int>(this._runtime.CreateObject<TestClass>()));
+
+    [Fact]
     public void GuestExceptionsSurfaceInHost()
     {
         var obj = this._runtime.CreateObject<TestClass>();
@@ -146,6 +161,12 @@ public class MethodInvocationTest : IDisposable
 
         public string SimpleParamsMethod(int a, bool b, string c)
             => $"[a={a}][b={b}][c={c}]";
+
+        public int FourParamMethod(int a, int b, int c, int d)
+            => a + b + c + d;
+
+        public int FiveParamMethod(int a, int b, int c, int d, int e)
+            => a + b + c + d + e;
 
         public void ThrowException()
             => throw new InvalidTimeZoneException("This is a guest exception");

@@ -1,6 +1,6 @@
 namespace DotNetIsolator;
 
-public class IsolatedObject
+public class IsolatedObject : IDisposable
 {
     private readonly IsolatedRuntime _runtimeInstance;
     private readonly string assemblyName;
@@ -73,6 +73,12 @@ public class IsolatedObject
             this._runtimeInstance.ReleaseGCHandle(this.GuestGCHandle);
             this.GuestGCHandle = 0;
         }
+    }
+
+    public void Dispose()
+    {
+        this.ReleaseGCHandle();
+        GC.SuppressFinalize(this);
     }
 
     ~IsolatedObject()

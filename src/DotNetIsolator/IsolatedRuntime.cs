@@ -29,7 +29,7 @@ public class IsolatedRuntime : IDisposable
     private readonly Func<int, int, int> deserializeAsDotNetObject;
     private readonly Action<int> invokeDotNetMethod;
     private readonly Action<int> releaseObject;
-    private readonly ConcurrentDictionary<(string AssemblyName, string? Namespace, string TypeName, string MethodName, int NumArgs), IsolatedMethod> methodLookupCache = new();
+    private readonly ConcurrentDictionary<(string AssemblyName, string? Namespace, string TypeName, string MethodName, int NumArgs), Lazy<IsolatedMethod>> methodLookupCache = new();
     private readonly Dictionary<string, Delegate> registeredCallbacks = [];
     private bool isDisposed;
 
@@ -183,22 +183,19 @@ public class IsolatedRuntime : IDisposable
 
     public IsolatedMethod GetMethod(string assemblyName, string? @namespace, string? declaringTypeName, string typeName, string methodName, int numArgs = -1)
     {
-        // Consider a multilevel cache keyed first by type so that successive "GetMethod" calls on the same type
-        // don't have to hash so many strings. Also handle lookup failures in a better way.
-        return this.methodLookupCache.GetOrAdd((assemblyName, @namespace, typeName, methodName, numArgs), info =>
+        return this.methodLookupCache.GetOrAdd((assemblyName, @namespace, typeName, methodName, numArgs), _ => new Lazy<IsolatedMethod>(() =>
         {
-            // All these CopyValue strings are freed inside the C code
             var monoClassName = declaringTypeName is null ? typeName : $"{declaringTypeName}/{typeName}";
 
             var errorMessageParam = this.ShadowStack.Push<int>();
             try
             {
                 var methodPtr = this.lookupDotNetMethod(
-                    this.CopyValue(info.AssemblyName),
-                    this.CopyValue(info.Namespace),
+                    this.CopyValue(assemblyName),
+                    this.CopyValue(@namespace),
                     this.CopyValue(monoClassName),
-                    this.CopyValue(info.MethodName),
-                    info.NumArgs,
+                    this.CopyValue(methodName),
+                    numArgs,
                     errorMessageParam.Address);
 
                 if (errorMessageParam.Value != 0)
@@ -208,13 +205,13 @@ public class IsolatedRuntime : IDisposable
                     throw new IsolatedException(errorString);
                 }
 
-                return new IsolatedMethod(this, info.MethodName, methodPtr);
+                return new IsolatedMethod(this, methodName, methodPtr);
             }
             finally
             {
                 errorMessageParam.Pop();
             }
-        });
+        }, LazyThreadSafetyMode.ExecutionAndPublication)).Value;
     }
 
     // Internal because you only need to call it via DotNetMethod
@@ -293,6 +290,11 @@ public class IsolatedRuntime : IDisposable
 
     public void Dispose()
     {
+        if (this.isDisposed)
+        {
+            return;
+        }
+
         this.isDisposed = true;
         this.ShadowStack.Dispose();
         this.store.Dispose();
@@ -305,36 +307,35 @@ public class IsolatedRuntime : IDisposable
 
     public void Invoke(Action value)
     {
-        // TODO: Find a way of not serializing value.Target if it doesn't contain any fields we care about serializing
-        // This makes invoking static lambdas vastly faster. It's not clear to me why the target is nonnull in these cases anyway.
-        var targetInGuest = value.Target is null ? null : this.CopyObject(value.Target);
+        var targetInGuest = ShouldSerializeDelegateTarget(value) ? this.CopyObject(value.Target!) : null;
         try
         {
             this.LookupDelegateMethod(value).InvokeVoid(targetInGuest);
         }
         finally
         {
-            targetInGuest?.ReleaseGCHandle(); // TODO: Make this into a 'Dispose' call on IsolatedObject?
+            targetInGuest?.Dispose();
         }
     }
 
     public TRes Invoke<TRes>(Func<TRes> value)
     {
-        // TODO: Find a way of not serializing value.Target if it doesn't contain any fields we care about serializing
-        // This makes invoking static lambdas vastly faster. It's not clear to me why the target is nonnull in these cases anyway.
-        var targetInGuest = value.Target is null ? null : this.CopyObject(value.Target);
+        var targetInGuest = ShouldSerializeDelegateTarget(value) ? this.CopyObject(value.Target!) : null;
         try
         {
             return this.LookupDelegateMethod(value).Invoke<TRes>(targetInGuest);
         }
         finally
         {
-            targetInGuest?.ReleaseGCHandle(); // TODO: Make this into a 'Dispose' call on IsolatedObject?
+            targetInGuest?.Dispose();
         }
     }
 
     public void RegisterCallback(string name, Delegate callback)
         => this.registeredCallbacks.Add(name, callback);
+
+    private static bool ShouldSerializeDelegateTarget(MulticastDelegate @delegate)
+        => !@delegate.Method.IsStatic && @delegate.Target is not null;
 
     private IsolatedMethod LookupDelegateMethod(MulticastDelegate @delegate)
     {

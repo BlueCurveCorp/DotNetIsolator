@@ -7,19 +7,19 @@ namespace DotNetIsolator;
 
 internal class ShadowStack : IDisposable
 {
-    private const int Length = 8 * 1024; // It's only used for passing small numbers of parameters, so this is huge
+    private const int DefaultLength = 8 * 1024;
 
     private readonly Memory memory;
     private readonly Action<int> free;
     private readonly int stackBasePtr;
     private int _stackPtr;
 
-    public ShadowStack(Memory memory, Func<int, int> malloc, Action<int> free)
+    public ShadowStack(Memory memory, Func<int, int> malloc, Action<int> free, int length = DefaultLength)
     {
         this.memory = memory;
         this.free = free;
 
-        this.stackBasePtr = malloc(Length);
+        this.stackBasePtr = malloc(length);
         if (this.stackBasePtr == 0)
         {
             throw new InvalidOperationException("Failed to malloc ShadowStack");
